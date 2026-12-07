@@ -12,7 +12,7 @@ CHIP-8 is a simple virtual computer from the 1970s. This project emulates its CP
 
 ## Features
 
-- All **35 CHIP-8 instructions**, following the original COSMAC VIP behaviour
+- **34 of the 35 CHIP-8 instructions**, following the original COSMAC VIP behaviour (`0NNN`, which runs native 1802 machine code, is intentionally skipped, like in most emulators)
 - 64×32 monochrome display with XOR sprite drawing and collision detection
 - 16-key hexadecimal keypad mapped to the PC keyboard (works with any keyboard layout)
 - 60 Hz delay and sound timers, with a 440 Hz beep
