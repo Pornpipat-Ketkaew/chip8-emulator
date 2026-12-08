@@ -10,6 +10,8 @@ CHIP-8 is a simple virtual computer from the 1970s. This project emulates its CP
 
 ![Demo: Br8kout running in the emulator](docs/demo.gif)
 
+![The web version paused in the debugger: registers, stack and the disassembled instructions around the program counter](docs/web-debugger.png)
+
 ## Features
 
 - **34 of the 35 CHIP-8 instructions**, following the original COSMAC VIP behaviour (`0NNN`, which runs native 1802 machine code, is intentionally skipped, like in most emulators)
@@ -17,9 +19,11 @@ CHIP-8 is a simple virtual computer from the 1970s. This project emulates its CP
 - 16-key hexadecimal keypad mapped to the PC keyboard (works with any keyboard layout)
 - 60 Hz delay and sound timers, with a 440 Hz beep
 - Safe against broken programs: memory access is bounded, stack overflow/underflow is caught, and oversized ROMs are rejected
-- **24 unit tests** (GoogleTest) for instructions, flags, timers, keys and edge cases
+- **27 unit tests** (GoogleTest) for instructions, flags, timers, keys, the disassembler and edge cases
 - Passes the community [CHIP-8 test suite](https://github.com/Timendus/chip8-test-suite) (CORAX+ opcode test and flags test)
 - **Runs in the browser**: compiled to WebAssembly with Emscripten and published on GitHub Pages
+- **Built-in debugger on the web page**: pause, step one instruction at a time, and watch the registers, stack and a live disassembly (`Chip8::disassemble` turns opcodes like `D015` into `DRW V0, V1, 5`)
+- Six free games to pick from, a speed control (instructions per frame), and an on-screen keypad for phones
 - **Automated with GitHub Actions**: tests on Linux and Windows for every push, Windows release packages for every version tag, and automatic deployment of the web version
 
 ## How it works
@@ -29,7 +33,7 @@ The emulator core (`src/chip8.cpp`) is pure C++ with no graphics code, so it can
 Each frame (60 times per second), the main loop:
 
 1. Reads keyboard events and updates the keypad.
-2. Runs 10 CPU cycles. Each cycle **fetches** a 2-byte opcode from memory at the program counter, **decodes** it into its parts (X, Y, N, NN, NNN), and **executes** it.
+2. Runs 10 CPU cycles (the web version lets you change this with the Speed menu). Each cycle **fetches** a 2-byte opcode from memory at the program counter, **decodes** it into its parts (X, Y, N, NN, NNN), and **executes** it.
 3. Ticks the delay and sound timers.
 4. Draws the 64×32 display to the window and turns the beep on or off.
 
@@ -41,7 +45,8 @@ chip8-emulator/
 ├── tests/
 │   └── chip8_tests.cpp       # GoogleTest unit tests
 ├── web/
-│   └── shell.html            # web page template for the WebAssembly version
+│   ├── shell.html            # web page: toolbar, keypad, debugger (talks to C++ with Module.ccall)
+│   └── games/                # six CC0 games from the CHIP-8 Archive, built into the web version
 ├── .github/workflows/
 │   ├── ci.yml                # build + test on Linux and Windows
 │   ├── release.yml           # Windows zip on every version tag
@@ -87,7 +92,7 @@ ctest --test-dir build
 ./build/chip8 path/to/program.ch8
 ```
 
-ROM files are not included. Free test programs and public-domain games can be found in the [CHIP-8 test suite](https://github.com/Timendus/chip8-test-suite) and the [CHIP-8 Archive](https://github.com/JohnEarnest/chip8Archive).
+The web version comes with six games from the CHIP-8 Archive (see `web/games/CREDITS.md`). Free test programs and public-domain games can be found in the [CHIP-8 test suite](https://github.com/Timendus/chip8-test-suite) and the [CHIP-8 Archive](https://github.com/JohnEarnest/chip8Archive).
 
 ## Controls
 
@@ -111,6 +116,7 @@ Press **Esc** to quit.
 - Writing unit tests, including edge cases, with GoogleTest
 - Building cross-platform C++ with CMake, and setting up CI with GitHub Actions
 - Shipping software: semantic versioning, release packages with their DLLs, and porting C++ to WebAssembly
+- Calling C++ from JavaScript (`EMSCRIPTEN_KEEPALIVE`, `Module.ccall`) to build a debugger UI on top of the emulator core
 
 ## References
 
