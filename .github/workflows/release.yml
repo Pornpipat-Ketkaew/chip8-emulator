@@ -54,8 +54,24 @@ jobs:
           ls -l "$NAME"
           zip -r "$NAME.zip" "$NAME"
 
+      - name: Write release notes from CHANGELOG.md
+        run: |
+          VERSION="${GITHUB_REF_NAME#v}"
+          # Copy the "## [VERSION]" section of the changelog, up to the next section or link list
+          awk -v v="$VERSION" '/^## \[/ { p = index($0, "[" v "]") > 0; next } /^\[[^]]+\]: / { p = 0 } p' CHANGELOG.md > notes.md
+          test -s notes.md   # stop with an error if the changelog has no entry for this version
+          cat >> notes.md <<'NOTES'
+
+          ### Get it
+          - **Play in the browser:** https://pornpipat-ketkaew.github.io/chip8-emulator/
+          - **Windows:** download the zip below, unzip it, and drag a `.ch8` file (for example `roms/br8kout.ch8`) onto `chip8.exe`.
+          NOTES
+          cat notes.md
+
       - name: Publish GitHub Release
         uses: softprops/action-gh-release@v2
         with:
+          name: CHIP-8 Emulator ${{ github.ref_name }}
+          body_path: notes.md
           files: chip8-emulator-${{ github.ref_name }}-windows.zip
           generate_release_notes: true

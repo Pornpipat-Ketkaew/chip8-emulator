@@ -1,0 +1,51 @@
+name: Bug report
+description: A game or test ROM behaves differently from a real CHIP-8, or the emulator crashes.
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: Thanks for reporting! Please check that the bug is not already reported in the open issues.
+  - type: dropdown
+    id: version
+    attributes:
+      label: Where did it happen?
+      options:
+        - Web version (browser)
+        - Windows release
+        - Built from source
+    validations:
+      required: true
+  - type: input
+    id: release
+    attributes:
+      label: Version or commit
+      description: Shown in the window title, or the release / commit you built.
+      placeholder: v1.2.0
+  - type: input
+    id: rom
+    attributes:
+      label: ROM
+      description: Name of the program, with a link if it is freely available.
+      placeholder: br8kout.ch8 from the CHIP-8 Archive
+    validations:
+      required: true
+  - type: textarea
+    id: what-happened
+    attributes:
+      label: What happened, and what did you expect?
+      description: Screenshots or a short recording help a lot.
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      placeholder: |
+        1. Load the ROM
+        2. Press W twice
+        3. The ball passes through the paddle
+  - type: input
+    id: environment
+    attributes:
+      label: Operating system and browser
+      placeholder: Windows 11, Chrome 131

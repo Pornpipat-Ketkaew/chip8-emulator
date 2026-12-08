@@ -1,6 +1,9 @@
 # CHIP-8 Emulator
 
 [![CI](https://github.com/Pornpipat-Ketkaew/chip8-emulator/actions/workflows/ci.yml/badge.svg)](https://github.com/Pornpipat-Ketkaew/chip8-emulator/actions/workflows/ci.yml)
+[![Release](https://img.shields.io/github/v/release/Pornpipat-Ketkaew/chip8-emulator)](https://github.com/Pornpipat-Ketkaew/chip8-emulator/releases/latest)
+[![Web version](https://github.com/Pornpipat-Ketkaew/chip8-emulator/actions/workflows/pages.yml/badge.svg)](https://pornpipat-ketkaew.github.io/chip8-emulator/)
+[![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 
 A CHIP-8 emulator written from scratch in modern C++17, with SDL2 for graphics, keyboard input and sound.
 
@@ -108,15 +111,24 @@ A 0 B F            Z X C V
 
 Press **Esc** to quit.
 
-## What I learned
+## Design notes
 
-- How a CPU works internally: the fetch-decode-execute cycle, registers, the stack, and flags
-- Bit manipulation in C++ (shifts, masks, XOR)
-- Separating core logic from the user interface so it can be tested
-- Writing unit tests, including edge cases, with GoogleTest
-- Building cross-platform C++ with CMake, and setting up CI with GitHub Actions
-- Shipping software: semantic versioning, release packages with their DLLs, and porting C++ to WebAssembly
-- Calling C++ from JavaScript (`EMSCRIPTEN_KEEPALIVE`, `Module.ccall`) to build a debugger UI on top of the emulator core
+- **Core and front end are separate.** `Chip8` knows nothing about windows, sound or the browser. Input comes in through `loadProgram`, `setKey` and `cycle`, and output goes out through `display()` and `isSoundOn()`. That is why the tests can run the CPU directly, and why the same core powers the desktop app, the web page and the debugger.
+- **Original COSMAC VIP behaviour.** Where later CHIP-8 variants disagree (shift instructions, `FX55`/`FX65` and the index register, `BNNN`), the emulator follows the 1977 original.
+- **Fail safely.** A broken or hostile ROM can't read or write outside the 4 KB of memory, overflow the 16-level stack, or crash the app: these cases are caught and reported instead.
+- **One frame function.** `runFrame()` does input, CPU cycles, timers and drawing once. The desktop build calls it in a loop; the web build hands it to the browser with `emscripten_set_main_loop`.
+
+## Roadmap
+
+- [ ] Quirk settings so SUPER-CHIP and XO-CHIP programs run correctly
+- [ ] Breakpoints and memory view in the debugger
+- [ ] Save and load state
+
+Ideas and bug reports are welcome in the [issues](https://github.com/Pornpipat-Ketkaew/chip8-emulator/issues).
+
+## Contributing
+
+Pull requests are welcome. Please read [CONTRIBUTING.md](CONTRIBUTING.md) first, and see [CHANGELOG.md](CHANGELOG.md) for what changed in each version. Security problems: see [SECURITY.md](SECURITY.md).
 
 ## References
 
@@ -125,4 +137,4 @@ Press **Esc** to quit.
 
 ## License
 
-[MIT](LICENSE)
+[MIT](LICENSE) © 2026 Pornpipat Ketkaew. The bundled games are CC0, see [`web/games/CREDITS.md`](web/games/CREDITS.md).
