@@ -3,79 +3,402 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>CHIP-8 Emulator</title>
+  <title>CHIP-8 Emulator · C++ in the browser</title>
+  <link rel="icon" href="data:,">
+  <meta name="description" content="A CHIP-8 emulator written in C++17 and compiled to WebAssembly, with a live debugger: registers, stack and disassembly.">
   <style>
+    /*
+     * Design notes
+     * - Dark, neutral greys so the game screen is the brightest thing on the page.
+     * - One accent colour (amber) that only means "active": running, current
+     *   instruction, a key that is pressed.
+     * - Monospace only where the data is technical (registers, addresses, opcodes).
+     * - Panels are separated by thin lines, not floating cards.
+     */
+    :root {
+      --bg: #111312;
+      --panel: #171a19;
+      --line: #2a2e2c;
+      --line-strong: #3a3f3c;
+      --text: #e6e6e1;
+      --muted: #8e938f;
+      --accent: #e3a72f;
+      --radius: 4px;
+      --mono: ui-monospace, 'SF Mono', 'Cascadia Mono', Menlo, Consolas, monospace;
+      color-scheme: dark;
+    }
+    * { box-sizing: border-box; }
     body {
-      margin: 0;
-      padding: 24px;
-      background: #0d1117;
-      color: #e6edf3;
-      font-family: system-ui, sans-serif;
-      text-align: center;
+      margin: 0; background: var(--bg); color: var(--text);
+      font: 15px/1.5 system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif;
     }
+    a { color: var(--text); text-underline-offset: 3px; text-decoration-color: var(--muted); }
+    a:hover { text-decoration-color: var(--text); }
+    button, select, .file-btn {
+      font: inherit; font-size: 14px; color: var(--text); background: var(--panel);
+      border: 1px solid var(--line-strong); border-radius: var(--radius);
+      height: 32px; padding: 0 10px; cursor: pointer;
+    }
+    button:hover, select:hover, .file-btn:hover { background: #202422; }
+    button:disabled { opacity: .45; cursor: default; }
+    :focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+    kbd {
+      font: 12px var(--mono); padding: 1px 5px; border: 1px solid var(--line-strong);
+      border-bottom-width: 2px; border-radius: 3px; color: var(--text);
+    }
+    .sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+
+    /* ---------- Header ---------- */
+    header {
+      display: flex; align-items: baseline; gap: 16px; flex-wrap: wrap;
+      padding: 14px 24px; border-bottom: 1px solid var(--line);
+    }
+    header h1 { margin: 0; font-size: 16px; font-weight: 600; }
+    header p { margin: 0; color: var(--muted); font-size: 14px; }
+    header nav { margin-left: auto; display: flex; gap: 20px; font-size: 14px; }
+
+    /* ---------- Layout ---------- */
+    /* Desktop: game on the left, keypad and debugger in a side column.
+       Phone: screen, then keypad right under it (for thumbs), then the rest. */
+    .layout {
+      display: grid; grid-template-columns: minmax(0, 1fr) 340px; grid-template-rows: auto 1fr;
+      grid-template-areas: "machine side" "info side"; min-height: calc(100vh - 54px);
+    }
+    .side-col { grid-area: side; border-left: 1px solid var(--line); background: var(--panel); }
+    .machine { grid-area: machine; padding: 20px 24px 0; min-width: 0; }
+    .info { grid-area: info; padding: 0 24px 32px; min-width: 0; }
+    .keys { grid-area: keys; }
+    .debug { grid-area: debug; }
+    .side { background: var(--panel); }
+    @media (max-width: 980px) {
+      .side-col { display: contents; }  /* let keypad and debugger take their own places */
+      .layout { grid-template-columns: minmax(0, 1fr); grid-template-rows: none; grid-template-areas: "machine" "keys" "info" "debug"; }
+      .side { border-left: 0; border-top: 1px solid var(--line); }
+      .info { padding-top: 8px; }
+    }
+    @media (pointer: coarse) { .kbd-hint { display: none; } }
+    @media (max-width: 600px) { .toolbar .sep { display: none; } }
+
+    /* ---------- Toolbar ---------- */
+    .toolbar { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin-bottom: 14px; }
+    .toolbar .sep { width: 1px; height: 20px; background: var(--line-strong); margin: 0 6px; }
+    .toolbar label { color: var(--muted); font-size: 13px; }
+    .file-btn { display: inline-flex; align-items: center; }
+    .file-btn input { position: absolute; opacity: 0; width: 1px; height: 1px; }
+    .file-btn:focus-within { outline: 2px solid var(--accent); outline-offset: 2px; }
+    #pause[aria-pressed='true'] { border-color: var(--accent); color: var(--accent); }
+
+    /* ---------- Screen ---------- */
+    .screen { position: relative; background: #151716; border: 1px solid var(--line-strong); }
     canvas {
-      width: 640px;
-      max-width: 100%;
+      display: block; width: 100%; aspect-ratio: 2 / 1; height: auto;
       image-rendering: pixelated;   /* keep the big square pixels sharp */
-      border: 2px solid #30363d;
-      border-radius: 6px;
     }
-    .keys { margin: 0 auto; font-family: monospace; border-collapse: collapse; }
-    .keys td { padding: 2px 8px; }
-    .keys th { padding: 2px 8px; font-weight: normal; color: #8b949e; }
-    a { color: #58a6ff; }
-    #status { color: #8b949e; }
+    .statusbar {
+      display: flex; justify-content: space-between; gap: 12px; flex-wrap: wrap;
+      padding: 8px 0; font-size: 13px; color: var(--muted); border-bottom: 1px solid var(--line);
+    }
+    .state::before { content: ''; display: inline-block; width: 7px; height: 7px; border-radius: 50%; background: var(--muted); margin-right: 8px; vertical-align: 1px; }
+    .state.is-running::before { background: var(--accent); }
+
+    .about-game { padding-top: 16px; max-width: 62ch; }
+    .about-game h2 { margin: 0; font-size: 18px; font-weight: 600; }
+    .about-game .by { color: var(--muted); font-size: 14px; margin: 0 0 8px; }
+    .about-game p { margin: 0 0 6px; }
+
+    .notes { margin-top: 28px; padding-top: 16px; border-top: 1px solid var(--line); color: var(--muted); font-size: 13px; max-width: 75ch; }
+    .notes p { margin: 0 0 6px; }
+
+    /* ---------- Side panel ---------- */
+    .side section { padding: 16px 20px; border-bottom: 1px solid var(--line); }
+    .side h2 { margin: 0 0 10px; font-size: 12px; font-weight: 600; letter-spacing: .06em; text-transform: uppercase; color: var(--muted); }
+    .hint { font-size: 12px; color: var(--muted); margin: 8px 0 0; }
+
+    .keypad { display: grid; grid-template-columns: repeat(4, 1fr); gap: 6px; }
+    .keypad button {
+      height: 46px; padding: 0; display: grid; place-content: center; gap: 0; line-height: 1.1;
+      font: 600 16px var(--mono); touch-action: none; user-select: none;
+    }
+    .keypad button small { font: 400 11px var(--mono); color: var(--muted); }
+    .keypad button.used { border-color: #6b6f6c; }
+    .keypad button.down { background: var(--accent); border-color: var(--accent); color: #1a1405; }
+    .keypad button.down small { color: #1a1405; }
+
+    .regs { display: grid; grid-template-columns: repeat(4, 1fr); gap: 2px 10px; margin: 0; font: 13px var(--mono); }
+    .regs div { display: flex; justify-content: space-between; }
+    .regs dt { color: var(--muted); }
+    .regs dd { margin: 0; }
+    .regs.wide { grid-template-columns: repeat(3, 1fr); margin-top: 8px; padding-top: 8px; border-top: 1px solid var(--line); }
+    .regs dd.changed { color: var(--accent); }
+
+    .stack { list-style: none; margin: 0; padding: 0; font: 13px var(--mono); display: grid; grid-template-columns: repeat(4, 1fr); gap: 2px 10px; }
+    .stack li { color: var(--muted); }
+    .stack li.used { color: var(--text); }
+
+    .disasm { list-style: none; margin: 0; padding: 0; font: 13px var(--mono); }
+    .disasm li { display: grid; grid-template-columns: 4ch 5ch 1fr; gap: 12px; padding: 1px 6px; margin: 0 -6px; color: var(--muted); }
+    .disasm li .op { color: var(--text); }
+    .disasm li.pc { background: #2a2414; color: var(--accent); }
+    .disasm li.pc .op { color: var(--accent); }
   </style>
 </head>
 <body>
-  <h1>CHIP-8 Emulator</h1>
-  <p id="status">Loading...</p>
-  <canvas id="canvas" oncontextmenu="event.preventDefault()" tabindex="-1"></canvas>
+  <header>
+    <h1>CHIP-8 Emulator</h1>
+    <p>Written in C++17, compiled to WebAssembly with Emscripten</p>
+    <nav>
+      <a href="https://github.com/Pornpipat-Ketkaew/chip8-emulator">Source code</a>
+      <a href="https://github.com/Pornpipat-Ketkaew/chip8-emulator/releases/latest">Windows download</a>
+    </nav>
+  </header>
 
-  <p>Playing <b>Br8kout</b>: press <b>A</b> and <b>D</b> to move the paddle.
-     Click the game first if the keys don't respond.</p>
-  <p>Load your own game:
-     <input type="file" id="rom-input" accept=".ch8"></p>
+  <div class="layout">
+    <main class="machine">
+      <div class="toolbar" role="toolbar" aria-label="Emulator controls">
+        <label for="game">Game</label>
+        <select id="game"></select>
+        <label class="file-btn">Open .ch8 file…<input type="file" id="rom-input" accept=".ch8"></label>
+        <span class="sep" aria-hidden="true"></span>
+        <button id="pause" type="button" aria-pressed="false">Pause</button>
+        <button id="step" type="button" disabled title="Run one instruction">Step</button>
+        <button id="reset" type="button">Reset</button>
+        <span class="sep" aria-hidden="true"></span>
+        <label for="speed">Speed</label>
+        <select id="speed" title="Instructions per frame (60 frames per second)">
+          <option value="7">7 / frame</option>
+          <option value="10">10 / frame</option>
+          <option value="15">15 / frame</option>
+          <option value="30">30 / frame</option>
+          <option value="100">100 / frame</option>
+          <option value="200">200 / frame</option>
+          <option value="1000">1000 / frame</option>
+        </select>
+      </div>
 
-  <p>Keypad mapping:</p>
-  <table class="keys">
-    <tr><th colspan="4">CHIP-8 key</th><th></th><th colspan="4">Your keyboard</th></tr>
-    <tr><td>1</td><td>2</td><td>3</td><td>C</td><td>&rarr;</td><td>1</td><td>2</td><td>3</td><td>4</td></tr>
-    <tr><td>4</td><td>5</td><td>6</td><td>D</td><td>&rarr;</td><td>Q</td><td>W</td><td>E</td><td>R</td></tr>
-    <tr><td>7</td><td>8</td><td>9</td><td>E</td><td>&rarr;</td><td>A</td><td>S</td><td>D</td><td>F</td></tr>
-    <tr><td>A</td><td>0</td><td>B</td><td>F</td><td>&rarr;</td><td>Z</td><td>X</td><td>C</td><td>V</td></tr>
-  </table>
+      <div class="screen">
+        <canvas id="canvas" oncontextmenu="event.preventDefault()" tabindex="0" aria-label="Game screen"></canvas>
+      </div>
+      <div class="statusbar">
+        <span id="status" class="state">Loading…</span>
+        <span class="kbd-hint">Click the screen to play with your keyboard</span>
+      </div>
+    </main>
 
-  <p>Written in C++17 and compiled to WebAssembly with Emscripten.
-     <a href="https://github.com/Pornpipat-Ketkaew/chip8-emulator">Source code on GitHub</a></p>
+    <div class="side-col">
+    <aside class="side keys" aria-label="Keypad">
+      <section>
+        <h2>Keypad</h2>
+        <div class="keypad" id="keypad"></div>
+        <p class="hint">Small letters are the keys on your keyboard. Outlined keys are used by this game.</p>
+      </section>
+    </aside>
+
+    <aside class="side debug" aria-label="Debugger">
+      <section>
+        <h2>Registers</h2>
+        <dl class="regs" id="regs"></dl>
+        <dl class="regs wide" id="regs2"></dl>
+      </section>
+
+      <section>
+        <h2>Stack</h2>
+        <ol class="stack" id="stack"></ol>
+      </section>
+
+      <section>
+        <h2>Instructions</h2>
+        <ol class="disasm" id="disasm"></ol>
+        <p class="hint">Pause, then Step to run one instruction at a time.</p>
+      </section>
+    </aside>
+    </div>
+
+    <div class="info">
+      <div class="about-game" aria-live="polite">
+        <h2 id="game-title">Br8kout</h2>
+        <p class="by" id="game-by"></p>
+        <p id="game-howto"></p>
+      </div>
+
+      <div class="notes">
+        <p>Implements 34 of the 35 original instructions with the behaviour of the 1977 COSMAC VIP
+           (0NNN, which called machine code on the real hardware, is not emulated).
+           The same C++ core runs the Windows app and 27 unit tests.</p>
+        <p>Games from the <a href="https://github.com/JohnEarnest/chip8Archive">CHIP-8 Archive</a>, released under CC0.</p>
+      </div>
+    </div>
+
+  </div>
 
   <script>
-    const canvas = document.getElementById('canvas');
-    const status = document.getElementById('status');
+    // ---- Games built into the page (see web/games/CREDITS.md) ----
+    // speed = instructions per frame the author recommends; keys = CHIP-8 keys the game uses.
+    const GAMES = [
+      { file: 'br8kout.ch8', title: 'Br8kout', by: 'SharpenedSpoon', speed: 7, keys: [0x7, 0x9],
+        howto: 'Slide the paddle with <kbd>A</kbd> and <kbd>D</kbd> and clear all the bricks.' },
+      { file: 'flightrunner.ch8', title: 'Flight Runner', by: 'TodPunk', speed: 15, keys: [0x7, 0x9],
+        howto: 'Steer left and right with <kbd>A</kbd> and <kbd>D</kbd>.' },
+      { file: 'superpong.ch8', title: 'Super Pong', by: 'offstatic', speed: 30, keys: [0x6, 0x7, 0x9],
+        howto: '<kbd>E</kbd> serves the ball. <kbd>A</kbd> and <kbd>D</kbd> slide the paddle.' },
+      { file: 'snek.ch8', title: 'Snek', by: 'John Earnest', speed: 1000, keys: [0x5, 0x7, 0x8, 0x9],
+        howto: 'Steer the snake with <kbd>W</kbd> <kbd>A</kbd> <kbd>S</kbd> <kbd>D</kbd>. The whole game is 65 bytes.' },
+      { file: 'spacejam.ch8', title: 'Spacejam!', by: 'William Donnelly', speed: 100, keys: [0x5, 0x7, 0x8, 0x9],
+        howto: 'Press any key to start, then fly through the tunnel with <kbd>W</kbd> <kbd>A</kbd> <kbd>S</kbd> <kbd>D</kbd>.' },
+      { file: 'glitchghost.ch8', title: 'Glitch Ghost', by: 'Jackie Kircher', speed: 200, keys: [0x5, 0x6, 0x7, 0x8, 0x9],
+        howto: 'Move with <kbd>W</kbd> <kbd>A</kbd> <kbd>S</kbd> <kbd>D</kbd>. <kbd>E</kbd> turns a human into a ghost friend.' },
+    ];
+
+    // The CHIP-8 keypad layout and the PC keys mapped to it (same as main.cpp).
+    const KEYPAD = [0x1, 0x2, 0x3, 0xC, 0x4, 0x5, 0x6, 0xD, 0x7, 0x8, 0x9, 0xE, 0xA, 0x0, 0xB, 0xF];
+    const PC_KEYS = ['1', '2', '3', '4', 'Q', 'W', 'E', 'R', 'A', 'S', 'D', 'F', 'Z', 'X', 'C', 'V'];
+    const KEY_CODES = ['Digit1', 'Digit2', 'Digit3', 'Digit4', 'KeyQ', 'KeyW', 'KeyE', 'KeyR',
+                       'KeyA', 'KeyS', 'KeyD', 'KeyF', 'KeyZ', 'KeyX', 'KeyC', 'KeyV'];
+
+    const $ = (id) => document.getElementById(id);
+    const hex = (n, width) => n.toString(16).toUpperCase().padStart(width, '0');
+    const canvas = $('canvas');
+    let ready = false;
+    let paused = false;
 
     // "Module" is how Emscripten's generated code talks to this page.
     var Module = {
       canvas: canvas,
       onRuntimeInitialized: function () {
-        status.textContent = 'Running';
-        canvas.focus();
+        ready = true;
+        selectGame(0, false);  // main() already loaded Br8kout; just set the speed and text
+        setStatus();
+        setInterval(() => { if (!paused) updateDebugger(); }, 100);  // 10 times a second is plenty
       },
-      setStatus: function (text) {
-        if (text) status.textContent = text;
-      },
+      setStatus: function (text) { if (text && !ready) $('status').textContent = text; },
     };
+
+    const call = (name, ...args) => Module.ccall(name, null, args.map(() => 'number'), args);
+
+    function setStatus(name) {
+      const s = $('status');
+      s.classList.toggle('is-running', !paused);
+      const game = name ?? GAMES[$('game').selectedIndex]?.title ?? 'Custom game';
+      s.textContent = `${paused ? 'Paused' : 'Running'} · ${game} · ${$('speed').value} instructions per frame`;
+    }
+
+    // ---- Games ----
+    $('game').innerHTML = GAMES.map((g, i) => `<option value="${i}">${g.title}</option>`).join('');
+
+    function selectGame(index, load = true) {
+      const g = GAMES[index];
+      if (load) Module.ccall('loadRomFromWeb', null, ['string'], ['/games/' + g.file]);
+      setSpeed(g.speed);
+      $('game-title').textContent = g.title;
+      $('game-by').textContent = 'by ' + g.by;
+      $('game-howto').innerHTML = g.howto;
+      markUsedKeys(g.keys);
+      afterChange();
+    }
+    $('game').addEventListener('change', (e) => selectGame(Number(e.target.value)));
 
     // When the user picks a file, copy it into Emscripten's in-memory file system
     // and ask the C++ code to load it.
-    document.getElementById('rom-input').addEventListener('change', async function (event) {
+    $('rom-input').addEventListener('change', async function (event) {
       const file = event.target.files[0];
       if (!file) return;
       const bytes = new Uint8Array(await file.arrayBuffer());
       Module.FS.writeFile('/uploaded.ch8', bytes);
       Module.ccall('loadRomFromWeb', null, ['string'], ['/uploaded.ch8']);
-      status.textContent = 'Running ' + file.name;
-      canvas.focus();
+      $('game').selectedIndex = -1;
+      $('game-title').textContent = file.name;
+      $('game-by').textContent = `${bytes.length} bytes, loaded from your computer`;
+      $('game-howto').textContent = 'Try the keys on the keypad to find the controls.';
+      markUsedKeys([]);
+      afterChange(file.name);
     });
+
+    function afterChange(name) {
+      updateDebugger();
+      setStatus(name);
+      canvas.focus();
+    }
+
+    // ---- Controls ----
+    function setSpeed(value) {
+      const select = $('speed');
+      if (![...select.options].some((o) => Number(o.value) === value)) {
+        select.add(new Option(`${value} / frame`, value));
+      }
+      select.value = String(value);
+      call('webSetSpeed', value);
+    }
+    $('speed').addEventListener('change', (e) => { call('webSetSpeed', Number(e.target.value)); setStatus(); });
+
+    function setPaused(value) {
+      paused = value;
+      call('webSetPaused', paused ? 1 : 0);
+      $('pause').textContent = paused ? 'Resume' : 'Pause';
+      $('pause').setAttribute('aria-pressed', String(paused));
+      $('step').disabled = !paused;
+      setStatus();
+      updateDebugger();
+    }
+    $('pause').addEventListener('click', () => setPaused(!paused));
+    $('step').addEventListener('click', () => { call('webStep'); updateDebugger(); });
+    $('reset').addEventListener('click', () => { call('webReset'); afterChange(); });
+
+    // ---- On-screen keypad ----
+    $('keypad').innerHTML = KEYPAD.map((k, i) =>
+      `<button type="button" data-key="${k}" aria-label="Key ${hex(k, 1)} (keyboard ${PC_KEYS[i]})">${hex(k, 1)}<small>${PC_KEYS[i]}</small></button>`).join('');
+
+    function markUsedKeys(keys) {
+      for (const b of $('keypad').children) b.classList.toggle('used', keys.includes(Number(b.dataset.key)));
+    }
+    // Pointer events work for mouse, touch and pen. Holding the button holds the key.
+    for (const b of $('keypad').children) {
+      const key = Number(b.dataset.key);
+      const press = (down) => { if (ready) call('webSetKey', key, down ? 1 : 0); b.classList.toggle('down', down); };
+      b.addEventListener('pointerdown', (e) => { b.setPointerCapture(e.pointerId); press(true); });
+      b.addEventListener('pointerup', () => press(false));
+      b.addEventListener('pointercancel', () => press(false));
+    }
+    // Light up the on-screen key when the real keyboard key is pressed.
+    for (const type of ['keydown', 'keyup']) {
+      window.addEventListener(type, (e) => {
+        const i = KEY_CODES.indexOf(e.code);
+        if (i >= 0) $('keypad').children[i].classList.toggle('down', type === 'keydown');
+      });
+    }
+
+    // ---- Debugger ----
+    // webDebugValue(n): 0..15 = V0..VF, 16 = PC, 17 = I, 18 = SP, 19 = DT, 20 = ST, 21..36 = stack
+    const value = (n) => Module.ccall('webDebugValue', 'number', ['number'], [n]);
+    const previous = new Map();
+
+    function cell(label, text, key) {
+      const changed = previous.has(key) && previous.get(key) !== text;
+      previous.set(key, text);
+      return `<div><dt>${label}</dt><dd class="${changed && paused ? 'changed' : ''}">${text}</dd></div>`;
+    }
+
+    function updateDebugger() {
+      if (!ready) return;
+      let regs = '';
+      for (let r = 0; r < 16; r++) regs += cell(`V${hex(r, 1)}`, hex(value(r), 2), 'v' + r);
+      $('regs').innerHTML = regs;
+
+      const pc = value(16);
+      const sp = value(18);
+      $('regs2').innerHTML = cell('PC', hex(pc, 3), 'pc') + cell('I', hex(value(17), 3), 'i') + cell('SP', String(sp), 'sp')
+        + cell('DT', String(value(19)), 'dt') + cell('ST', String(value(20)), 'st');
+
+      let stack = '';
+      for (let s = 0; s < 16; s++) stack += `<li class="${s < sp ? 'used' : ''}">${s < sp ? hex(value(21 + s), 3) : '···'}</li>`;
+      $('stack').innerHTML = stack;
+
+      let lines = '';
+      for (let a = Math.max(0x200, pc - 8); a <= pc + 14; a += 2) {
+        const text = Module.ccall('webDisassembleAt', 'string', ['number'], [a]);
+        const op = Module.ccall('webOpcodeAt', 'number', ['number'], [a]);
+        lines += `<li class="${a === pc ? 'pc' : ''}"><span>${hex(a, 3)}</span><span>${hex(op, 4)}</span><span class="op">${text}</span></li>`;
+      }
+      $('disasm').innerHTML = lines;
+    }
 
     // Browsers only allow sound after the user interacts with the page.
     canvas.addEventListener('click', function () { canvas.focus(); });

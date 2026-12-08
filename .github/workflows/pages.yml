@@ -37,8 +37,6 @@ jobs:
       - name: Build the web version
         run: |
           source ./emsdk/emsdk_env.sh
-          mkdir -p roms
-          curl -fsSL -o roms/br8kout.ch8 https://raw.githubusercontent.com/JohnEarnest/chip8Archive/master/roms/br8kout.ch8
           emcmake cmake -S . -B build-web -G Ninja -DCMAKE_BUILD_TYPE=Release
           cmake --build build-web
           mkdir -p site

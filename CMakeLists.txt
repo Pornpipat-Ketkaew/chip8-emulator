@@ -21,7 +21,7 @@ if(EMSCRIPTEN)
     target_link_options(chip8 PRIVATE
         -sUSE_SDL=2
         -sEXPORTED_RUNTIME_METHODS=ccall,FS
-        --preload-file ${CMAKE_SOURCE_DIR}/roms/br8kout.ch8@/roms/br8kout.ch8
+        --preload-file ${CMAKE_SOURCE_DIR}/web/games@/games
         --shell-file ${CMAKE_SOURCE_DIR}/web/shell.html
     )
     # Produces index.html + index.js + index.wasm + index.data

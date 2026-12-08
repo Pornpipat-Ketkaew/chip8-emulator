@@ -21,13 +21,13 @@ namespace {
 constexpr const char* kTitle = "CHIP-8 Emulator v" CHIP8_VERSION;
 
 constexpr int kScale = 10;                // each CHIP-8 pixel becomes a 10x10 square
-constexpr int kInstructionsPerFrame = 10; // 10 x 60 frames = 600 instructions per second
+constexpr int kInstructionsPerFrame = 10; // default: 10 x 60 frames = 600 instructions per second
 #ifndef __EMSCRIPTEN__
 constexpr Uint32 kFrameMs = 1000 / 60;    // one frame = about 16 ms (60 frames per second)
 #endif
 
-constexpr std::uint32_t kColorOn = 0xFFE0E0E0;   // light grey (format: 0xAARRGGBB)
-constexpr std::uint32_t kColorOff = 0xFF141428;  // dark blue
+constexpr std::uint32_t kColorOn = 0xFFE8E6DF;   // warm off-white (format: 0xAARRGGBB)
+constexpr std::uint32_t kColorOff = 0xFF151716;  // near black
 
 // --- Sound: a simple 440 Hz "beep" (a square wave) ---
 constexpr int kSampleRate = 44100;     // samples per second
@@ -93,6 +93,9 @@ struct App {
     SDL_AudioDeviceID audio = 0;
     int sampleIndex = 0;
     bool running = true;
+    bool paused = false;                       // web debugger: freeze the CPU
+    int instructionsPerFrame = kInstructionsPerFrame;
+    std::string romPath;                       // so Reset can load the same game again
     std::array<std::uint32_t, Chip8::kScreenWidth * Chip8::kScreenHeight> pixels{};
 };
 
@@ -101,6 +104,7 @@ void loadGame(App& app, const std::string& path) {
     Chip8 fresh;
     if (fresh.loadRom(path)) {
         app.chip8 = fresh;
+        app.romPath = path;
     } else {
         showError("Could not load ROM:\n" + path);
     }
@@ -182,14 +186,17 @@ void runFrame(App& app) {
     }
 
     // 2. Run the CPU for a few instructions, then tick the timers once (60 Hz).
-    for (int i = 0; i < kInstructionsPerFrame; ++i) {
-        app.chip8.cycle();
+    //    While paused (web debugger) the CPU and timers stand still.
+    if (!app.paused) {
+        for (int i = 0; i < app.instructionsPerFrame; ++i) {
+            app.chip8.cycle();
+        }
+        app.chip8.tickTimers();
     }
-    app.chip8.tickTimers();
 
     // 3. Beep while the sound timer is above 0 (pause = silence).
     if (app.audio != 0) {
-        SDL_PauseAudioDevice(app.audio, app.chip8.isSoundOn() ? 0 : 1);
+        SDL_PauseAudioDevice(app.audio, (app.chip8.isSoundOn() && !app.paused) ? 0 : 1);
     }
 
     // 4. Turn the CHIP-8 display (0s and 1s) into colors and show it.
@@ -215,18 +222,79 @@ void webFrame() {
 }  // namespace
 
 #ifdef __EMSCRIPTEN__
-// JavaScript in the web page calls this after the user picks a .ch8 file.
+// ---- Functions the web page calls from JavaScript (with Module.ccall) ----
+// EMSCRIPTEN_KEEPALIVE stops the compiler from deleting them as "unused",
+// and extern "C" keeps their names simple so JavaScript can find them.
+
+// Load a .ch8 file that JavaScript has written into Emscripten's file system.
 extern "C" EMSCRIPTEN_KEEPALIVE void loadRomFromWeb(const char* path) {
     if (g_app != nullptr) {
         loadGame(*g_app, path);
     }
+}
+
+// Start the current game again from the beginning.
+extern "C" EMSCRIPTEN_KEEPALIVE void webReset() {
+    if (g_app != nullptr && !g_app->romPath.empty()) {
+        loadGame(*g_app, g_app->romPath);
+    }
+}
+
+extern "C" EMSCRIPTEN_KEEPALIVE void webSetPaused(int paused) {
+    if (g_app != nullptr) g_app->paused = (paused != 0);
+}
+
+// Run exactly one instruction (used by the Step button while paused).
+extern "C" EMSCRIPTEN_KEEPALIVE void webStep() {
+    if (g_app != nullptr) g_app->chip8.cycle();
+}
+
+extern "C" EMSCRIPTEN_KEEPALIVE void webSetSpeed(int instructionsPerFrame) {
+    if (g_app != nullptr && instructionsPerFrame > 0 && instructionsPerFrame <= 2000) {
+        g_app->instructionsPerFrame = instructionsPerFrame;
+    }
+}
+
+// The on-screen keypad: key 0x0..0xF pressed (1) or released (0).
+extern "C" EMSCRIPTEN_KEEPALIVE void webSetKey(int key, int pressed) {
+    if (g_app != nullptr) g_app->chip8.setKey(key, pressed != 0);
+}
+
+// One number from the CPU state for the debugger panel:
+//   0..15  = V0..VF        16 = PC       17 = I     18 = SP
+//   19 = delay timer       20 = sound timer
+//   21..36 = stack[0..15]
+extern "C" EMSCRIPTEN_KEEPALIVE int webDebugValue(int which) {
+    if (g_app == nullptr) return 0;
+    const Chip8& c = g_app->chip8;
+    if (which >= 0 && which < 16) return c.v(which);
+    if (which >= 21 && which < 37) return c.stackEntry(which - 21);
+    switch (which) {
+        case 16: return c.pc();
+        case 17: return c.indexRegister();
+        case 18: return c.stackPointer();
+        case 19: return c.delayTimer();
+        case 20: return c.soundTimer();
+        default: return 0;
+    }
+}
+
+extern "C" EMSCRIPTEN_KEEPALIVE int webOpcodeAt(int address) {
+    return g_app != nullptr ? g_app->chip8.opcodeAt(static_cast<std::uint16_t>(address)) : 0;
+}
+
+// Readable assembly for the instruction at an address, e.g. "DRW V0, V1, 5".
+extern "C" EMSCRIPTEN_KEEPALIVE const char* webDisassembleAt(int address) {
+    static std::string text;  // static: the text must still exist after we return
+    text = Chip8::disassemble(static_cast<std::uint16_t>(webOpcodeAt(address)));
+    return text.c_str();
 }
 #endif
 
 int main(int argc, char* argv[]) {
 #ifdef __EMSCRIPTEN__
     // On the web there is no command line: start with the game built into the page.
-    const std::string romPath = (argc >= 2) ? argv[1] : "/roms/br8kout.ch8";
+    const std::string romPath = (argc >= 2) ? argv[1] : "/games/br8kout.ch8";
 #else
     if (argc < 2) {
         const char* help =
@@ -242,6 +310,7 @@ int main(int argc, char* argv[]) {
 
     // static: on the web, the App must stay alive even after main() has finished.
     static App app;
+    app.romPath = romPath;
     if (!app.chip8.loadRom(romPath)) {
         showError("Could not load ROM:\n" + romPath);
         return 1;
