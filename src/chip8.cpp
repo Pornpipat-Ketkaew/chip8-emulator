@@ -29,6 +29,66 @@ constexpr std::array<std::uint8_t, 80> kFont = {
 
 }  // namespace
 
+std::string Chip8::disassemble(std::uint16_t opcode) {
+    const unsigned x = (opcode >> 8) & 0x0F;
+    const unsigned y = (opcode >> 4) & 0x0F;
+    const unsigned n = opcode & 0x0F;
+    const unsigned nn = opcode & 0xFF;
+    const unsigned nnn = opcode & 0x0FFF;
+
+    char text[32];
+    auto out = [&](const char* format, auto... args) {
+        std::snprintf(text, sizeof(text), format, args...);
+        return std::string(text);
+    };
+
+    switch (opcode & 0xF000) {
+        case 0x0000:
+            if (opcode == 0x00E0) return "CLS";
+            if (opcode == 0x00EE) return "RET";
+            break;
+        case 0x1000: return out("JP 0x%03X", nnn);
+        case 0x2000: return out("CALL 0x%03X", nnn);
+        case 0x3000: return out("SE V%X, 0x%02X", x, nn);
+        case 0x4000: return out("SNE V%X, 0x%02X", x, nn);
+        case 0x5000: if (n == 0) return out("SE V%X, V%X", x, y); break;
+        case 0x6000: return out("LD V%X, 0x%02X", x, nn);
+        case 0x7000: return out("ADD V%X, 0x%02X", x, nn);
+        case 0x8000: {
+            static const char* const kOps[] = {"LD", "OR", "AND", "XOR", "ADD", "SUB", "SHR", "SUBN"};
+            if (n <= 0x7) return out("%s V%X, V%X", kOps[n], x, y);
+            if (n == 0xE) return out("SHL V%X, V%X", x, y);
+            break;
+        }
+        case 0x9000: if (n == 0) return out("SNE V%X, V%X", x, y); break;
+        case 0xA000: return out("LD I, 0x%03X", nnn);
+        case 0xB000: return out("JP V0, 0x%03X", nnn);
+        case 0xC000: return out("RND V%X, 0x%02X", x, nn);
+        case 0xD000: return out("DRW V%X, V%X, %u", x, y, n);
+        case 0xE000:
+            if (nn == 0x9E) return out("SKP V%X", x);
+            if (nn == 0xA1) return out("SKNP V%X", x);
+            break;
+        case 0xF000:
+            switch (nn) {
+                case 0x07: return out("LD V%X, DT", x);
+                case 0x0A: return out("LD V%X, K", x);
+                case 0x15: return out("LD DT, V%X", x);
+                case 0x18: return out("LD ST, V%X", x);
+                case 0x1E: return out("ADD I, V%X", x);
+                case 0x29: return out("LD F, V%X", x);
+                case 0x33: return out("LD B, V%X", x);
+                case 0x55: return out("LD [I], V%X", x);
+                case 0x65: return out("LD V%X, [I]", x);
+                default: break;
+            }
+            break;
+        default: break;
+    }
+    // Not an instruction we know: show it as raw data.
+    return out("DW 0x%04X", static_cast<unsigned>(opcode));
+}
+
 Chip8::Chip8() {
     for (std::size_t i = 0; i < kFont.size(); ++i) {
         memory_[kFontStart + i] = kFont[i];

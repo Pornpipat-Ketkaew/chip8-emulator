@@ -38,6 +38,17 @@ public:
     std::uint8_t delayTimer() const { return delayTimer_; }
     std::uint8_t soundTimer() const { return soundTimer_; }
     const std::array<std::uint8_t, kScreenWidth * kScreenHeight>& display() const { return display_; }
+    std::uint8_t stackPointer() const { return sp_; }
+    std::uint16_t stackEntry(int index) const { return stack_[index & 0xF]; }
+
+    // The 2-byte instruction stored at an address (used by the debugger).
+    std::uint16_t opcodeAt(std::uint16_t address) const {
+        return static_cast<std::uint16_t>((memory_[address & 0xFFF] << 8) | memory_[(address + 1) & 0xFFF]);
+    }
+
+    // Turns an opcode into readable assembly, e.g. 0x6A05 -> "LD VA, 0x05".
+    // Uses the common mnemonics from Cowgod's CHIP-8 reference.
+    static std::string disassemble(std::uint16_t opcode);
 
 private:
     void executeArithmetic(std::uint8_t x, std::uint8_t y, std::uint8_t n);   // 8XYN

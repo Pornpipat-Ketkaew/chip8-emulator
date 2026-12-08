@@ -243,3 +243,37 @@ TEST(Chip8Keys, IgnoresInvalidKeyNumbers) {
     chip8.setKey(16, true);
     SUCCEED();
 }
+TEST(Chip8Debugger, ExposesStackForTheDebugger) {
+    Chip8 chip8 = makeChip8({0x2204, 0x0000, 0x00EE});  // CALL 0x204, (padding), RET
+    chip8.cycle();
+    EXPECT_EQ(chip8.stackPointer(), 1);
+    EXPECT_EQ(chip8.stackEntry(0), 0x202);  // where RET will come back to
+    EXPECT_EQ(chip8.pc(), 0x204);
+    EXPECT_EQ(chip8.opcodeAt(0x204), 0x00EE);
+}
+
+TEST(Chip8Debugger, DisassemblesEveryInstructionGroup) {
+    EXPECT_EQ(Chip8::disassemble(0x00E0), "CLS");
+    EXPECT_EQ(Chip8::disassemble(0x00EE), "RET");
+    EXPECT_EQ(Chip8::disassemble(0x1ABC), "JP 0xABC");
+    EXPECT_EQ(Chip8::disassemble(0x2ABC), "CALL 0xABC");
+    EXPECT_EQ(Chip8::disassemble(0x3A05), "SE VA, 0x05");
+    EXPECT_EQ(Chip8::disassemble(0x5120), "SE V1, V2");
+    EXPECT_EQ(Chip8::disassemble(0x6A05), "LD VA, 0x05");
+    EXPECT_EQ(Chip8::disassemble(0x8124), "ADD V1, V2");
+    EXPECT_EQ(Chip8::disassemble(0x8127), "SUBN V1, V2");
+    EXPECT_EQ(Chip8::disassemble(0x812E), "SHL V1, V2");
+    EXPECT_EQ(Chip8::disassemble(0xA2F0), "LD I, 0x2F0");
+    EXPECT_EQ(Chip8::disassemble(0xB300), "JP V0, 0x300");
+    EXPECT_EQ(Chip8::disassemble(0xD125), "DRW V1, V2, 5");
+    EXPECT_EQ(Chip8::disassemble(0xE59E), "SKP V5");
+    EXPECT_EQ(Chip8::disassemble(0xF30A), "LD V3, K");
+    EXPECT_EQ(Chip8::disassemble(0xF233), "LD B, V2");
+    EXPECT_EQ(Chip8::disassemble(0xF465), "LD V4, [I]");
+}
+
+TEST(Chip8Debugger, UnknownOpcodesShowAsData) {
+    EXPECT_EQ(Chip8::disassemble(0x0123), "DW 0x0123");  // 0NNN is not supported
+    EXPECT_EQ(Chip8::disassemble(0x5121), "DW 0x5121");
+    EXPECT_EQ(Chip8::disassemble(0xF0FF), "DW 0xF0FF");
+}
