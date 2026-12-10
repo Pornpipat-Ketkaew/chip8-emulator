@@ -113,6 +113,10 @@
     .side section { padding: 16px 20px; border-bottom: 1px solid var(--line); }
     .side h2 { margin: 0 0 10px; font-size: 12px; font-weight: 600; letter-spacing: .06em; text-transform: uppercase; color: var(--muted); }
     .hint { font-size: 12px; color: var(--muted); margin: 8px 0 0; }
+    .platform { width: 100%; }
+    .quirks { margin-top: 8px; font-size: 13px; }
+    .quirks summary { cursor: pointer; color: var(--muted); }
+    .quirks label { display: flex; gap: 8px; align-items: center; margin: 4px 0; }
 
     .keypad { display: grid; grid-template-columns: repeat(4, 1fr); gap: 6px; }
     .keypad button {
@@ -195,6 +199,21 @@
 
     <aside class="side debug" aria-label="Debugger">
       <section>
+        <h2><label for="platform">Platform</label></h2>
+        <select id="platform" class="platform">
+          <option value="chip8">CHIP-8 (COSMAC VIP, 1977)</option>
+          <option value="schip">SUPER-CHIP (modern)</option>
+          <option value="xochip">XO-CHIP / Octo</option>
+          <option value="custom" hidden>Custom</option>
+        </select>
+        <details class="quirks">
+          <summary>Quirks</summary>
+          <div id="quirk-boxes"></div>
+        </details>
+        <p class="hint">Old machines differed in small ways. The built-in games use the settings their authors chose.</p>
+      </section>
+
+      <section>
         <h2>Registers</h2>
         <dl class="regs" id="regs"></dl>
         <dl class="regs wide" id="regs2"></dl>
@@ -221,9 +240,10 @@
       </div>
 
       <div class="notes">
-        <p>Implements 34 of the 35 original instructions with the behaviour of the 1977 COSMAC VIP
-           (0NNN, which called machine code on the real hardware, is not emulated).
-           The same C++ core runs the Windows app and 27 unit tests.</p>
+        <p>Implements 34 of the 35 original instructions (0NNN, which called machine code on the
+           real hardware, is not emulated), with switchable quirks for the COSMAC VIP, SUPER-CHIP
+           and XO-CHIP. It passes Timendus' test suite (opcodes, flags and quirks) on all three.
+           The same C++ core runs the Windows app and its unit tests.</p>
         <p>Games from the <a href="https://github.com/JohnEarnest/chip8Archive">CHIP-8 Archive</a>, released under CC0.</p>
       </div>
     </div>
@@ -234,17 +254,19 @@
     // ---- Games built into the page (see web/games/CREDITS.md) ----
     // speed = instructions per frame the author recommends; keys = CHIP-8 keys the game uses.
     const GAMES = [
-      { file: 'br8kout.ch8', title: 'Br8kout', by: 'SharpenedSpoon', speed: 7, keys: [0x7, 0x9],
+      // platform: from each game's settings in the CHIP-8 Archive (programs.json). All six
+      // use Octo's defaults, which match the XO-CHIP preset below.
+      { file: 'br8kout.ch8', title: 'Br8kout', by: 'SharpenedSpoon', speed: 7, platform: 'xochip', keys: [0x7, 0x9],
         howto: 'Slide the paddle with <kbd>A</kbd> and <kbd>D</kbd> and clear all the bricks.' },
-      { file: 'flightrunner.ch8', title: 'Flight Runner', by: 'TodPunk', speed: 15, keys: [0x7, 0x9],
+      { file: 'flightrunner.ch8', title: 'Flight Runner', by: 'TodPunk', speed: 15, platform: 'xochip', keys: [0x7, 0x9],
         howto: 'Steer left and right with <kbd>A</kbd> and <kbd>D</kbd>.' },
-      { file: 'superpong.ch8', title: 'Super Pong', by: 'offstatic', speed: 30, keys: [0x6, 0x7, 0x9],
+      { file: 'superpong.ch8', title: 'Super Pong', by: 'offstatic', speed: 30, platform: 'xochip', keys: [0x6, 0x7, 0x9],
         howto: '<kbd>E</kbd> serves the ball. <kbd>A</kbd> and <kbd>D</kbd> slide the paddle.' },
-      { file: 'snek.ch8', title: 'Snek', by: 'John Earnest', speed: 1000, keys: [0x5, 0x7, 0x8, 0x9],
+      { file: 'snek.ch8', title: 'Snek', by: 'John Earnest', speed: 1000, platform: 'xochip', keys: [0x5, 0x7, 0x8, 0x9],
         howto: 'Steer the snake with <kbd>W</kbd> <kbd>A</kbd> <kbd>S</kbd> <kbd>D</kbd>. The whole game is 65 bytes.' },
-      { file: 'spacejam.ch8', title: 'Spacejam!', by: 'William Donnelly', speed: 100, keys: [0x5, 0x7, 0x8, 0x9],
+      { file: 'spacejam.ch8', title: 'Spacejam!', by: 'William Donnelly', speed: 100, platform: 'xochip', keys: [0x5, 0x7, 0x8, 0x9],
         howto: 'Press any key to start, then fly through the tunnel with <kbd>W</kbd> <kbd>A</kbd> <kbd>S</kbd> <kbd>D</kbd>.' },
-      { file: 'glitchghost.ch8', title: 'Glitch Ghost', by: 'Jackie Kircher', speed: 200, keys: [0x5, 0x6, 0x7, 0x8, 0x9],
+      { file: 'glitchghost.ch8', title: 'Glitch Ghost', by: 'Jackie Kircher', speed: 200, platform: 'xochip', keys: [0x5, 0x6, 0x7, 0x8, 0x9],
         howto: 'Move with <kbd>W</kbd> <kbd>A</kbd> <kbd>S</kbd> <kbd>D</kbd>. <kbd>E</kbd> turns a human into a ghost friend.' },
     ];
 
@@ -253,6 +275,18 @@
     const PC_KEYS = ['1', '2', '3', '4', 'Q', 'W', 'E', 'R', 'A', 'S', 'D', 'F', 'Z', 'X', 'C', 'V'];
     const KEY_CODES = ['Digit1', 'Digit2', 'Digit3', 'Digit4', 'KeyQ', 'KeyW', 'KeyE', 'KeyR',
                        'KeyA', 'KeyS', 'KeyD', 'KeyF', 'KeyZ', 'KeyX', 'KeyC', 'KeyV'];
+
+    // Quirk presets, same as Quirks::chip8() / schip() / xochip() in chip8.cpp.
+    // Bit values match webSetQuirks() in main.cpp.
+    const QUIRKS = [
+      { bit: 1, name: 'vF reset', help: 'AND, OR, XOR set VF to 0' },
+      { bit: 2, name: 'Memory', help: 'FX55 / FX65 move I forward' },
+      { bit: 4, name: 'Display wait', help: 'at most one draw per frame' },
+      { bit: 8, name: 'Clipping', help: 'sprites are cut at the edge, not wrapped' },
+      { bit: 16, name: 'Shifting', help: '8XY6 / 8XYE shift VX, not VY' },
+      { bit: 32, name: 'Jumping', help: 'BXNN jumps to XNN + VX' },
+    ];
+    const PRESETS = { chip8: 1 | 2 | 4 | 8, schip: 8 | 16 | 32, xochip: 2 };
 
     const $ = (id) => document.getElementById(id);
     const hex = (n, width) => n.toString(16).toUpperCase().padStart(width, '0');
@@ -286,6 +320,7 @@
 
     function selectGame(index, load = true) {
       const g = GAMES[index];
+      setPlatform(PRESETS[g.platform]);
       if (load) Module.ccall('loadRomFromWeb', null, ['string'], ['/games/' + g.file]);
       setSpeed(g.speed);
       $('game-title').textContent = g.title;
@@ -316,6 +351,22 @@
       updateDebugger();
       setStatus(name);
       canvas.focus();
+    }
+
+    // ---- Platform and quirks ----
+    $('quirk-boxes').innerHTML = QUIRKS.map((q) =>
+      `<label title="${q.help}"><input type="checkbox" data-bit="${q.bit}"> ${q.name} <span class="hint">${q.help}</span></label>`).join('');
+    const boxes = [...$('quirk-boxes').querySelectorAll('input')];
+
+    function setPlatform(bits) {
+      call('webSetQuirks', bits);
+      for (const b of boxes) b.checked = (bits & Number(b.dataset.bit)) !== 0;
+      const name = Object.keys(PRESETS).find((k) => PRESETS[k] === bits);
+      $('platform').value = name ?? 'custom';
+    }
+    $('platform').addEventListener('change', (e) => { if (PRESETS[e.target.value] !== undefined) setPlatform(PRESETS[e.target.value]); });
+    for (const b of boxes) {
+      b.addEventListener('change', () => setPlatform(boxes.reduce((bits, x) => bits | (x.checked ? Number(x.dataset.bit) : 0), 0)));
     }
 
     // ---- Controls ----

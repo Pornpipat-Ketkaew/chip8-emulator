@@ -102,6 +102,7 @@ struct App {
 // Starts a new game. The old game is only replaced if the new file loads correctly.
 void loadGame(App& app, const std::string& path) {
     Chip8 fresh;
+    fresh.setQuirks(app.chip8.quirks());  // keep the chosen platform for the next game
     if (fresh.loadRom(path)) {
         app.chip8 = fresh;
         app.romPath = path;
@@ -260,6 +261,21 @@ extern "C" EMSCRIPTEN_KEEPALIVE void webSetKey(int key, int pressed) {
     if (g_app != nullptr) g_app->chip8.setKey(key, pressed != 0);
 }
 
+// Quirks as bit flags, so JavaScript can pass them as one number:
+//   1 = vF reset   2 = memory increment   4 = display wait
+//   8 = clipping  16 = shifting           32 = jumping
+extern "C" EMSCRIPTEN_KEEPALIVE void webSetQuirks(int bits) {
+    if (g_app == nullptr) return;
+    Quirks q;
+    q.vfReset = (bits & 1) != 0;
+    q.memoryIncrement = (bits & 2) != 0;
+    q.displayWait = (bits & 4) != 0;
+    q.clipping = (bits & 8) != 0;
+    q.shifting = (bits & 16) != 0;
+    q.jumping = (bits & 32) != 0;
+    g_app->chip8.setQuirks(q);
+}
+
 // One number from the CPU state for the debugger panel:
 //   0..15  = V0..VF        16 = PC       17 = I     18 = SP
 //   19 = delay timer       20 = sound timer
@@ -300,7 +316,7 @@ int main(int argc, char* argv[]) {
         const char* help =
             "How to play:\n"
             "Drag a .ch8 game file onto chip8.exe,\n"
-            "or run: chip8 <rom-file>";
+            "or run: chip8 <rom-file> [chip8|schip|xochip]";
         std::cerr << help << '\n';
         SDL_ShowSimpleMessageBox(SDL_MESSAGEBOX_INFORMATION, kTitle, help, nullptr);
         return 1;
@@ -311,6 +327,11 @@ int main(int argc, char* argv[]) {
     // static: on the web, the App must stay alive even after main() has finished.
     static App app;
     app.romPath = romPath;
+#ifndef __EMSCRIPTEN__
+    // Optional 2nd argument: which platform's quirks to use (default: COSMAC VIP).
+    const std::string platform = (argc >= 3) ? argv[2] : "chip8";
+    app.chip8.setQuirks(platform == "schip" ? Quirks::schip() : platform == "xochip" ? Quirks::xochip() : Quirks::chip8());
+#endif
     if (!app.chip8.loadRom(romPath)) {
         showError("Could not load ROM:\n" + romPath);
         return 1;
