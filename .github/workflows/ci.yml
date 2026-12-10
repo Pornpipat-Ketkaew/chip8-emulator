@@ -4,6 +4,10 @@ on:
   push:
   pull_request:
 
+# Jobs only read the code; the token needs no write access.
+permissions:
+  contents: read
+
 env:
   # Timendus' chip8-test-suite (GPL-3.0), downloaded for the golden-screen tests in
   # tests/rom_tests.cpp. Pinned to a release so the expected screens never change.
