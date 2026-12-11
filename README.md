@@ -17,17 +17,18 @@ CHIP-8 is a simple virtual computer from the 1970s. This project emulates its CP
 
 ## Features
 
-- **34 of the 35 CHIP-8 instructions**, following the original COSMAC VIP behaviour (`0NNN`, which runs native 1802 machine code, is intentionally skipped, like in most emulators)
+- **34 of the 35 CHIP-8 instructions** (`0NNN`, which runs native 1802 machine code, is intentionally skipped, like in most emulators)
+- **Switchable quirks** for the three common platforms: CHIP-8 (COSMAC VIP), SUPER-CHIP and XO-CHIP, as presets or one by one in the web page
 - 64×32 monochrome display with XOR sprite drawing and collision detection
 - 16-key hexadecimal keypad mapped to the PC keyboard (works with any keyboard layout)
 - 60 Hz delay and sound timers, with a 440 Hz beep
 - Safe against broken programs: memory access is bounded, stack overflow/underflow is caught, and oversized ROMs are rejected
-- **27 unit tests** (GoogleTest) for instructions, flags, timers, keys, the disassembler and edge cases
-- Passes the community [CHIP-8 test suite](https://github.com/Timendus/chip8-test-suite) (CORAX+ opcode test and flags test)
+- **34 unit tests** (GoogleTest) for instructions, flags, timers, keys, each quirk, the disassembler and edge cases
+- **Passes the community [CHIP-8 test suite](https://github.com/Timendus/chip8-test-suite)** (opcodes, flags and quirks on all three platforms), checked in CI by comparing the final screen of each test ROM (see [Test ROM results](#test-rom-results))
 - **Runs in the browser**: compiled to WebAssembly with Emscripten and published on GitHub Pages
 - **Built-in debugger on the web page**: pause, step one instruction at a time, and watch the registers, stack and a live disassembly (`Chip8::disassemble` turns opcodes like `D015` into `DRW V0, V1, 5`)
 - Six free games to pick from, a speed control (instructions per frame), and an on-screen keypad for phones
-- **Automated with GitHub Actions**: tests on Linux and Windows for every push, Windows release packages for every version tag, and automatic deployment of the web version
+- **Automated with GitHub Actions**: tests on Linux, macOS and Windows for every push (warnings are errors), a run under AddressSanitizer and UBSan, a line-coverage check of the core (at least 90%), Windows release packages for every version tag, and automatic deployment of the web version
 
 ## How it works
 
@@ -92,8 +93,39 @@ ctest --test-dir build
 ## Usage
 
 ```bash
-./build/chip8 path/to/program.ch8
+./build/chip8 path/to/program.ch8            # COSMAC VIP quirks (default)
+./build/chip8 path/to/program.ch8 schip      # SUPER-CHIP quirks
+./build/chip8 path/to/program.ch8 xochip     # XO-CHIP / Octo quirks
 ```
+
+`chip8_headless` runs a program with no window and prints the screen as text, which is handy for test ROMs:
+
+```bash
+./build/chip8_headless 5-quirks.ch8 --preset chip8 --poke 0x1FF=1 --frames 600 --ipf 30
+```
+
+## Test ROM results
+
+Results with [Timendus' chip8-test-suite v4.3](https://github.com/Timendus/chip8-test-suite/releases/tag/v4.3). CI downloads the ROMs (they are GPL-licensed, so they are not stored here) and checks that each final screen matches the one recorded below, so a change that breaks one fails the build.
+
+| Test ROM | CHIP-8 | SUPER-CHIP | XO-CHIP |
+| --- | --- | --- | --- |
+| 1 · CHIP-8 logo | ✅ | | |
+| 2 · IBM logo | ✅ | | |
+| 3 · Corax+ opcodes | ✅ | | |
+| 4 · Flags | ✅ | | |
+| 5 · Quirks (vF reset, memory, display wait, clipping, shifting, jumping) | ✅ all 6 | ✅ all 6 | ✅ all 6 |
+
+| Quirk | CHIP-8 (VIP) | SUPER-CHIP | XO-CHIP |
+| --- | --- | --- | --- |
+| vF reset (AND/OR/XOR set VF = 0) | on | off | off |
+| Memory (FX55/FX65 move I) | on | off | on |
+| Display wait (one draw per frame) | on | off | off |
+| Clipping (no wrap at the edge) | on | on | off |
+| Shifting (8XY6/8XYE use VX) | off | on | off |
+| Jumping (BXNN uses VX) | off | on | off |
+
+SUPER-CHIP's high-resolution mode (128×64, `00FE`/`00FF`) is not emulated yet, so only its quirks apply.
 
 The web version comes with six games from the CHIP-8 Archive (see `web/games/CREDITS.md`). Free test programs and public-domain games can be found in the [CHIP-8 test suite](https://github.com/Timendus/chip8-test-suite) and the [CHIP-8 Archive](https://github.com/JohnEarnest/chip8Archive).
 
@@ -114,13 +146,14 @@ Press **Esc** to quit.
 ## Design notes
 
 - **Core and front end are separate.** `Chip8` knows nothing about windows, sound or the browser. Input comes in through `loadProgram`, `setKey` and `cycle`, and output goes out through `display()` and `isSoundOn()`. That is why the tests can run the CPU directly, and why the same core powers the desktop app, the web page and the debugger.
-- **Original COSMAC VIP behaviour.** Where later CHIP-8 variants disagree (shift instructions, `FX55`/`FX65` and the index register, `BNNN`), the emulator follows the 1977 original.
+- **Quirks as data.** Where CHIP-8 variants disagree (shift instructions, `FX55`/`FX65` and the index register, `BNNN`, clipping, VF after logic, waiting for the display), the behaviour comes from a small `Quirks` struct with presets that match Octo and the test suite. The desktop app defaults to the 1977 COSMAC VIP; each built-in web game uses the settings its author chose in the CHIP-8 Archive.
 - **Fail safely.** A broken or hostile ROM can't read or write outside the 4 KB of memory, overflow the 16-level stack, or crash the app: these cases are caught and reported instead.
 - **One frame function.** `runFrame()` does input, CPU cycles, timers and drawing once. The desktop build calls it in a loop; the web build hands it to the browser with `emscripten_set_main_loop`.
 
 ## Roadmap
 
-- [ ] Quirk settings so SUPER-CHIP and XO-CHIP programs run correctly
+- [x] Quirk settings so SUPER-CHIP and XO-CHIP programs run correctly
+- [ ] SUPER-CHIP high resolution (128×64) and scrolling
 - [ ] Breakpoints and memory view in the debugger
 - [ ] Save and load state
 

@@ -29,6 +29,15 @@ constexpr std::array<std::uint8_t, 80> kFont = {
 
 }  // namespace
 
+Quirks Quirks::chip8() { return {true, true, true, true, false, false}; }
+Quirks Quirks::schip() { return {false, false, false, true, true, true}; }
+Quirks Quirks::xochip() { return {false, true, false, false, false, false}; }
+
+bool Quirks::operator==(const Quirks& o) const {
+    return vfReset == o.vfReset && memoryIncrement == o.memoryIncrement && displayWait == o.displayWait &&
+           clipping == o.clipping && shifting == o.shifting && jumping == o.jumping;
+}
+
 std::string Chip8::disassemble(std::uint16_t opcode) {
     const unsigned x = (opcode >> 8) & 0x0F;
     const unsigned y = (opcode >> 4) & 0x0F;
@@ -190,8 +199,8 @@ void Chip8::cycle() {
         case 0xA000:  // ANNN: I = NNN
             i_ = nnn;
             break;
-        case 0xB000:  // BNNN: jump to NNN + V0
-            pc_ = static_cast<std::uint16_t>(nnn + v_[0]);
+        case 0xB000:  // BNNN: jump to NNN + V0 (quirk: BXNN jumps to XNN + VX)
+            pc_ = static_cast<std::uint16_t>((nnn + v_[quirks_.jumping ? x : 0]) & 0xFFF);
             break;
         case 0xC000: {  // CXNN: VX = random number AND NN
             std::uniform_int_distribution<int> dist(0, 255);
@@ -199,7 +208,12 @@ void Chip8::cycle() {
             break;
         }
         case 0xD000:  // DXYN: draw an N-row sprite at (VX, VY)
+            if (quirks_.displayWait && drewThisFrame_) {
+                pc_ -= 2;  // the VIP waited for the next screen refresh: try again next cycle
+                break;
+            }
             drawSprite(v_[x], v_[y], n);
+            drewThisFrame_ = true;
             break;
         case 0xE000:
             if (nn == 0x9E) {         // EX9E: skip if key VX is pressed
@@ -226,15 +240,15 @@ void Chip8::executeArithmetic(std::uint8_t x, std::uint8_t y, std::uint8_t n) {
             break;
         case 0x1:  // 8XY1: VX |= VY (OR)
             vx |= vy;
-            v_[0xF] = 0;
+            if (quirks_.vfReset) v_[0xF] = 0;
             break;
         case 0x2:  // 8XY2: VX &= VY (AND)
             vx &= vy;
-            v_[0xF] = 0;
+            if (quirks_.vfReset) v_[0xF] = 0;
             break;
         case 0x3:  // 8XY3: VX ^= VY (XOR)
             vx ^= vy;
-            v_[0xF] = 0;
+            if (quirks_.vfReset) v_[0xF] = 0;
             break;
         case 0x4: {  // 8XY4: VX += VY, VF = 1 if the result didn't fit in 8 bits (carry)
             const int sum = vx + vy;
@@ -249,8 +263,9 @@ void Chip8::executeArithmetic(std::uint8_t x, std::uint8_t y, std::uint8_t n) {
             break;
         }
         case 0x6: {  // 8XY6: VX = VY >> 1, VF = the bit that was shifted out
-            const std::uint8_t flag = vy & 0x1;
-            vx = static_cast<std::uint8_t>(vy >> 1);
+            const std::uint8_t source = quirks_.shifting ? vx : vy;
+            const std::uint8_t flag = source & 0x1;
+            vx = static_cast<std::uint8_t>(source >> 1);
             v_[0xF] = flag;
             break;
         }
@@ -261,8 +276,9 @@ void Chip8::executeArithmetic(std::uint8_t x, std::uint8_t y, std::uint8_t n) {
             break;
         }
         case 0xE: {  // 8XYE: VX = VY << 1, VF = the bit that was shifted out
-            const std::uint8_t flag = (vy >> 7) & 0x1;
-            vx = static_cast<std::uint8_t>(vy << 1);
+            const std::uint8_t source = quirks_.shifting ? vx : vy;
+            const std::uint8_t flag = (source >> 7) & 0x1;
+            vx = static_cast<std::uint8_t>(source << 1);
             v_[0xF] = flag;
             break;
         }
@@ -312,15 +328,15 @@ void Chip8::executeMisc(std::uint16_t opcode, std::uint8_t x, std::uint8_t nn) {
             break;
         case 0x55:  // FX55: save V0..VX into memory starting at I
             for (int r = 0; r <= x; ++r) {
-                memory_[i_ & 0xFFF] = v_[r];
-                ++i_;
+                memory_[(i_ + r) & 0xFFF] = v_[r];
             }
+            if (quirks_.memoryIncrement) i_ = static_cast<std::uint16_t>((i_ + x + 1) & 0xFFF);
             break;
         case 0x65:  // FX65: load V0..VX from memory starting at I
             for (int r = 0; r <= x; ++r) {
-                v_[r] = memory_[i_ & 0xFFF];
-                ++i_;
+                v_[r] = memory_[(i_ + r) & 0xFFF];
             }
+            if (quirks_.memoryIncrement) i_ = static_cast<std::uint16_t>((i_ + x + 1) & 0xFFF);
             break;
         default:
             unknownOpcode(opcode);
@@ -329,6 +345,7 @@ void Chip8::executeMisc(std::uint16_t opcode, std::uint8_t x, std::uint8_t nn) {
 }
 
 void Chip8::tickTimers() {
+    drewThisFrame_ = false;  // a new frame: drawing is allowed again
     if (delayTimer_ > 0) --delayTimer_;
     if (soundTimer_ > 0) --soundTimer_;
 }
@@ -350,15 +367,16 @@ void Chip8::drawSprite(std::uint8_t vx, std::uint8_t vy, std::uint8_t height) {
 
     for (int row = 0; row < height; ++row) {
         const int py = startY + row;
-        if (py >= kScreenHeight) break;     // ...but the sprite itself is clipped at the edge
+        if (py >= kScreenHeight && quirks_.clipping) break;  // ...the sprite itself is cut off at the edge
         const std::uint8_t spriteByte = memory_[(i_ + row) & 0xFFF];
 
         for (int col = 0; col < 8; ++col) {
             const int px = startX + col;
-            if (px >= kScreenWidth) break;
+            if (px >= kScreenWidth && quirks_.clipping) break;
             if ((spriteByte & (0x80 >> col)) == 0) continue;  // this sprite pixel is off
 
-            std::uint8_t& pixel = display_[py * kScreenWidth + px];
+            // Without clipping, parts past the edge wrap around to the other side.
+            std::uint8_t& pixel = display_[(py % kScreenHeight) * kScreenWidth + (px % kScreenWidth)];
             if (pixel == 1) {
                 v_[0xF] = 1;  // collision: we're turning an "on" pixel off
             }

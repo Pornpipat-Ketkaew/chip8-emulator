@@ -4,9 +4,18 @@ on:
   push:
   pull_request:
 
+# Jobs only read the code; the token needs no write access.
+permissions:
+  contents: read
+
+env:
+  # Timendus' chip8-test-suite (GPL-3.0), downloaded for the golden-screen tests in
+  # tests/rom_tests.cpp. Pinned to a release so the expected screens never change.
+  TEST_SUITE_URL: https://raw.githubusercontent.com/Timendus/chip8-test-suite/v4.3/bin
+
 jobs:
   linux:
-    name: Linux (GCC)
+    name: Linux (GCC, warnings as errors)
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     steps:
@@ -18,8 +27,111 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends ninja-build libsdl2-dev
 
+      - name: Download the test-suite ROMs
+        run: |
+          mkdir -p test-roms
+          for rom in 1-chip8-logo 2-ibm-logo 3-corax+ 4-flags 5-quirks; do
+            curl -fsSL -o "test-roms/$rom.ch8" "$TEST_SUITE_URL/$rom.ch8"
+          done
+          echo "CHIP8_TEST_ROMS=$PWD/test-roms" >> "$GITHUB_ENV"
+
       - name: Configure
-        run: cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release
+        run: cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DCHIP8_WARNINGS_AS_ERRORS=ON
+
+      - name: Build
+        run: cmake --build build
+
+      - name: Run tests (unit + test-suite ROMs)
+        run: ctest --test-dir build --output-on-failure
+
+  sanitizers:
+    name: Linux (AddressSanitizer + UBSan)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - name: Get the code
+        uses: actions/checkout@v7
+
+      - name: Install tools and SDL2
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends ninja-build libsdl2-dev
+
+      - name: Download the test-suite ROMs
+        run: |
+          mkdir -p test-roms
+          for rom in 1-chip8-logo 2-ibm-logo 3-corax+ 4-flags 5-quirks; do
+            curl -fsSL -o "test-roms/$rom.ch8" "$TEST_SUITE_URL/$rom.ch8"
+          done
+          echo "CHIP8_TEST_ROMS=$PWD/test-roms" >> "$GITHUB_ENV"
+
+      # The sanitizers add checks for out-of-bounds memory and undefined behaviour
+      # (like signed overflow). -fno-sanitize-recover makes any problem fail the test.
+      - name: Configure
+        run: >
+          cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Debug
+          -DCMAKE_CXX_FLAGS="-fsanitize=address,undefined -fno-sanitize-recover=all -fno-omit-frame-pointer"
+          -DCMAKE_EXE_LINKER_FLAGS="-fsanitize=address,undefined"
+
+      - name: Build
+        run: cmake --build build
+
+      - name: Run tests
+        run: ctest --test-dir build --output-on-failure
+
+  coverage:
+    name: Test coverage (gcovr)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - name: Get the code
+        uses: actions/checkout@v7
+
+      - name: Install tools, SDL2 and gcovr
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends ninja-build libsdl2-dev gcovr
+
+      - name: Download the test-suite ROMs
+        run: |
+          mkdir -p test-roms
+          for rom in 1-chip8-logo 2-ibm-logo 3-corax+ 4-flags 5-quirks; do
+            curl -fsSL -o "test-roms/$rom.ch8" "$TEST_SUITE_URL/$rom.ch8"
+          done
+          echo "CHIP8_TEST_ROMS=$PWD/test-roms" >> "$GITHUB_ENV"
+
+      - name: Build with coverage
+        run: |
+          cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Debug -DCMAKE_CXX_FLAGS="--coverage"
+          cmake --build build
+
+      - name: Run tests and measure the emulator core
+        run: |
+          ctest --test-dir build --output-on-failure
+          gcovr --root . --filter src/chip8.cpp --txt --html-details coverage.html \
+                build/CMakeFiles/chip8_core.dir \
+                --fail-under-line 90 | tee coverage.txt
+          { echo '## Line coverage of src/chip8.cpp'; echo '```'; cat coverage.txt; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Keep the HTML report
+        uses: actions/upload-artifact@v7
+        with:
+          name: coverage-report
+          path: coverage*.html
+
+  macos:
+    name: macOS (Clang)
+    runs-on: macos-latest
+    timeout-minutes: 20
+    steps:
+      - name: Get the code
+        uses: actions/checkout@v7
+
+      - name: Install SDL2
+        run: brew install sdl2 ninja
+
+      - name: Configure
+        run: cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DCHIP8_WARNINGS_AS_ERRORS=ON
 
       - name: Build
         run: cmake --build build

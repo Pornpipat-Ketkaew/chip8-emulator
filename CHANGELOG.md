@@ -6,6 +6,11 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 ## [Unreleased]
 
 ### Added
+- Quirk presets for CHIP-8 (COSMAC VIP), SUPER-CHIP and XO-CHIP, chosen on the command line or in a new Platform panel on the web page, where each quirk can also be switched on its own.
+- The built-in web games now use the quirk settings their authors chose in the CHIP-8 Archive (Octo defaults).
+- `chip8_headless`, which runs a ROM without a window and prints the screen.
+- Golden-screen tests with Timendus' chip8-test-suite v4.3 (opcodes, flags, and quirks on all three platforms) and 7 unit tests for the quirks (34 unit tests in total).
+- CI: macOS build, warnings as errors, a run under AddressSanitizer and UBSan, and a line-coverage check of the core (at least 90%).
 - CodeQL security scanning on every push and weekly; results are in the Security tab.
 
 ## [1.2.0] - 2026-12-08
